@@ -6,7 +6,35 @@ type Task = {
   id: number;
   text: string;
   done: boolean;
+  dueDate?: string; // "YYYY-MM-DD"。古いタスクや期限なしのときは無い
 };
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// 端末のローカル日付を "YYYY-MM-DD" で返す
+function todayString(): string {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+// 未完了は期限順（期限なしは最後）、完了済みは一番下。表示専用で保存順は変えない
+function sortForDisplay(tasks: Task[]): Task[] {
+  const rank = (t: Task) => (t.done ? 2 : t.dueDate ? 0 : 1);
+  return tasks
+    .map((task, index) => ({ task, index }))
+    .sort((a, b) => {
+      const ra = rank(a.task);
+      const rb = rank(b.task);
+      if (ra !== rb) return ra - rb;
+      if (ra === 0 && a.task.dueDate !== b.task.dueDate) {
+        return a.task.dueDate! < b.task.dueDate! ? -1 : 1;
+      }
+      return a.index - b.index;
+    })
+    .map((x) => x.task);
+}
 
 const STORAGE_KEY = "todo-tasks";
 
@@ -25,7 +53,15 @@ function parseTasks(raw: string | null): Task[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter(isTask) : [];
+    if (!Array.isArray(parsed)) return [];
+    // 期限が無い・形式が不正なだけのタスクは捨てず、期限なしとして読む
+    return parsed.filter(isTask).map((t) => {
+      const due = (t as { dueDate?: unknown }).dueDate;
+      const { id, text, done } = t;
+      return typeof due === "string" && DATE_RE.test(due)
+        ? { id, text, done, dueDate: due }
+        : { id, text, done };
+    });
   } catch {
     return [];
   }
@@ -71,10 +107,24 @@ function updateTasks(updater: (prev: Task[]) => Task[]) {
   listeners.forEach((l) => l());
 }
 
+// 「今日」はブラウザでだけ読む。サーバー描画中は空文字（＝期限切れなし）
+function subscribeNever() {
+  return () => {};
+}
+function getServerToday(): string {
+  return "";
+}
+
 export default function Home() {
   const raw = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const tasks = useMemo(() => parseTasks(raw), [raw]);
+  const tasks = useMemo(() => sortForDisplay(parseTasks(raw)), [raw]);
   const [text, setText] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const today = useSyncExternalStore(
+    subscribeNever,
+    todayString,
+    getServerToday,
+  );
 
   const addTask = (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,9 +132,15 @@ export default function Home() {
     if (!trimmed) return;
     updateTasks((prev) => [
       ...prev,
-      { id: Date.now(), text: trimmed, done: false },
+      {
+        id: Date.now(),
+        text: trimmed,
+        done: false,
+        ...(dueDate ? { dueDate } : {}),
+      },
     ]);
     setText("");
+    setDueDate("");
   };
 
   const deleteTask = (id: number) => {
@@ -105,7 +161,7 @@ export default function Home() {
           ToDoリスト
         </h1>
 
-        <form onSubmit={addTask} className="flex gap-2">
+        <form onSubmit={addTask} className="flex flex-wrap gap-2">
           <input
             type="text"
             value={text}
@@ -113,6 +169,13 @@ export default function Home() {
             placeholder="新しいタスクを入力"
             aria-label="新しいタスク"
             className="h-11 min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-3 text-base text-black dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+          />
+          <input
+            type="date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+            aria-label="期限（任意）"
+            className="h-11 min-w-0 basis-full rounded-lg border border-zinc-300 bg-white px-3 text-base text-black dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 sm:basis-auto"
           />
           <button
             type="submit"
@@ -128,43 +191,63 @@ export default function Home() {
           </p>
         ) : (
           <ul className="mt-6 flex flex-col gap-2">
-            {tasks.map((task) => (
-              <li
-                key={task.id}
-                className={`flex items-center gap-2 rounded-lg border py-2 pr-2 ${
-                  task.done
-                    ? "border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950"
-                    : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-                }`}
-              >
-                <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1 pr-1">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center">
-                    <input
-                      type="checkbox"
-                      checked={task.done}
-                      onChange={() => toggleTask(task.id)}
-                      className="h-6 w-6 cursor-pointer accent-blue-600"
-                    />
-                  </span>
-                  <span
-                    className={`break-words py-2 text-base ${
-                      task.done
-                        ? "text-zinc-500 line-through dark:text-zinc-500"
-                        : "text-black dark:text-zinc-50"
-                    }`}
-                  >
-                    {task.text}
-                  </span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => deleteTask(task.id)}
-                  className="h-11 min-w-20 shrink-0 rounded-lg border border-red-600 px-4 text-base font-medium text-red-700 hover:bg-red-50 dark:border-red-400 dark:text-red-300 dark:hover:bg-red-950"
+            {tasks.map((task) => {
+              const overdue =
+                !task.done && !!task.dueDate && task.dueDate < today;
+              return (
+                <li
+                  key={task.id}
+                  className={`flex items-center gap-2 rounded-lg border py-2 pr-2 ${
+                    task.done
+                      ? "border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950"
+                      : overdue
+                        ? "border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40"
+                        : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+                  }`}
                 >
-                  削除
-                </button>
-              </li>
-            ))}
+                  <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1 pr-1">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center">
+                      <input
+                        type="checkbox"
+                        checked={task.done}
+                        onChange={() => toggleTask(task.id)}
+                        className="h-6 w-6 cursor-pointer accent-blue-600"
+                      />
+                    </span>
+                    <span className="flex min-w-0 flex-col py-1">
+                      <span
+                        className={`break-words text-base ${
+                          task.done
+                            ? "text-zinc-500 line-through dark:text-zinc-500"
+                            : "text-black dark:text-zinc-50"
+                        }`}
+                      >
+                        {task.text}
+                      </span>
+                      {task.dueDate && (
+                        <span
+                          className={`text-sm ${
+                            overdue
+                              ? "text-red-700 dark:text-red-300"
+                              : "text-zinc-600 dark:text-zinc-400"
+                          }`}
+                        >
+                          期限: {task.dueDate}
+                          {overdue && "（期限切れ）"}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => deleteTask(task.id)}
+                    className="h-11 min-w-20 shrink-0 rounded-lg border border-red-600 px-4 text-base font-medium text-red-700 hover:bg-red-50 dark:border-red-400 dark:text-red-300 dark:hover:bg-red-950"
+                  >
+                    削除
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </main>
