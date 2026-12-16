@@ -95,7 +95,71 @@ function getServerSnapshot(): string | null {
   return null;
 }
 
+// 入力履歴（候補の元）。タスク一覧とは別のキーに、文字列の配列で保存する
+const HISTORY_KEY = "todo-history";
+const HISTORY_MAX = 50;
+// 履歴を localStorage に書けなかったときだけ使う退避先
+let historyFallbackRaw: string | null | undefined = undefined;
+
+function getHistorySnapshot(): string | null {
+  if (historyFallbackRaw !== undefined) return historyFallbackRaw;
+  try {
+    return window.localStorage.getItem(HISTORY_KEY);
+  } catch {
+    return null;
+  }
+}
+
+// 壊れていても例外を出さず、読めない場合は空として扱う
+function parseHistory(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const result: string[] = [];
+    for (const v of parsed) {
+      if (typeof v === "string" && v.trim() && !result.includes(v)) {
+        result.push(v);
+      }
+    }
+    return result.slice(0, HISTORY_MAX);
+  } catch {
+    return [];
+  }
+}
+
+// 履歴がまだ無いときの最初の中身: 今のタスク名（新しく追加した順）
+function seedHistory(tasks: Task[]): string[] {
+  const names = [...tasks].reverse().map((t) => t.text.trim());
+  return parseHistory(JSON.stringify(names));
+}
+
+function writeHistory(list: string[]) {
+  const raw = JSON.stringify(list);
+  try {
+    window.localStorage.setItem(HISTORY_KEY, raw);
+    historyFallbackRaw = undefined;
+  } catch {
+    historyFallbackRaw = raw;
+  }
+  listeners.forEach((l) => l());
+}
+
+// 履歴がまだ無ければ、今のタスク名で作っておく（削除より前に呼ぶ）
+function ensureHistory() {
+  if (getHistorySnapshot() === null) {
+    writeHistory(seedHistory(parseTasks(getSnapshot())));
+  }
+}
+
+// 同じ名前は重複させず、新しく使ったものを先頭にする
+function addToHistory(name: string) {
+  const prev = parseHistory(getHistorySnapshot());
+  writeHistory([name, ...prev.filter((h) => h !== name)].slice(0, HISTORY_MAX));
+}
+
 function updateTasks(updater: (prev: Task[]) => Task[]) {
+  ensureHistory();
   const raw = JSON.stringify(updater(parseTasks(getSnapshot())));
   try {
     window.localStorage.setItem(STORAGE_KEY, raw);
@@ -118,6 +182,18 @@ function getServerToday(): string {
 export default function Home() {
   const raw = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const tasks = useMemo(() => sortForDisplay(parseTasks(raw)), [raw]);
+  const historyRaw = useSyncExternalStore(
+    subscribe,
+    getHistorySnapshot,
+    getServerSnapshot,
+  );
+  const history = useMemo(
+    () =>
+      historyRaw === null
+        ? seedHistory(parseTasks(raw))
+        : parseHistory(historyRaw),
+    [historyRaw, raw],
+  );
   const [text, setText] = useState("");
   const [dueDate, setDueDate] = useState("");
   const today = useSyncExternalStore(
@@ -125,6 +201,20 @@ export default function Home() {
     todayString,
     getServerToday,
   );
+
+  // 入力候補: 入力履歴から、打った文字を含むものを最大5件
+  const suggestions = useMemo(() => {
+    const query = text.trim().toLowerCase();
+    if (!query) return [];
+    const result: string[] = [];
+    for (const name of history) {
+      const key = name.trim().toLowerCase();
+      if (key === query || !key.includes(query)) continue;
+      result.push(name);
+      if (result.length >= 5) break;
+    }
+    return result;
+  }, [history, text]);
 
   const addTask = (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,6 +229,7 @@ export default function Home() {
         ...(dueDate ? { dueDate } : {}),
       },
     ]);
+    addToHistory(trimmed);
     setText("");
     setDueDate("");
   };
@@ -184,6 +275,22 @@ export default function Home() {
             追加
           </button>
         </form>
+
+        {suggestions.length > 0 && (
+          <ul aria-label="入力候補" className="mt-2 flex flex-wrap gap-2">
+            {suggestions.map((name) => (
+              <li key={name} className="min-w-0 max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setText(name)}
+                  className="min-h-10 max-w-full truncate rounded-full border border-sky-200 bg-sky-50 px-4 text-base text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200 dark:hover:bg-sky-900"
+                >
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {tasks.length === 0 ? (
           <p className="mt-6 text-base text-zinc-600 dark:text-zinc-400">
