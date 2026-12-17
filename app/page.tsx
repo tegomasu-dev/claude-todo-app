@@ -1,6 +1,12 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 type Task = {
   id: number;
@@ -20,8 +26,10 @@ function todayString(): string {
 }
 
 // 未完了は期限順（期限なしは最後）、完了済みは一番下。表示専用で保存順は変えない
-function sortForDisplay(tasks: Task[]): Task[] {
-  const rank = (t: Task) => (t.done ? 2 : t.dueDate ? 0 : 1);
+// held に入っているタスクは、完了していても未完了の位置に残す（✨を見せる間だけ）
+function sortForDisplay(tasks: Task[], held: number[] = []): Task[] {
+  const isDone = (t: Task) => t.done && !held.includes(t.id);
+  const rank = (t: Task) => (isDone(t) ? 2 : t.dueDate ? 0 : 1);
   return tasks
     .map((task, index) => ({ task, index }))
     .sort((a, b) => {
@@ -37,6 +45,8 @@ function sortForDisplay(tasks: Task[]): Task[] {
 }
 
 const STORAGE_KEY = "todo-tasks";
+const HOLD_MS = 600; // 完了後、今の場所に残す時間
+const SPARKLE_MS = 1800; // ✨が見える時間（globals.css のアニメーションと合わせる）
 
 function isTask(value: unknown): value is Task {
   if (typeof value !== "object" || value === null) return false;
@@ -181,7 +191,12 @@ function getServerToday(): string {
 
 export default function Home() {
   const raw = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const tasks = useMemo(() => sortForDisplay(parseTasks(raw)), [raw]);
+  // 完了直後で、まだ今の場所に残しているタスクのid（保存はしない）
+  const [holdIds, setHoldIds] = useState<number[]>([]);
+  const tasks = useMemo(
+    () => sortForDisplay(parseTasks(raw), holdIds),
+    [raw, holdIds],
+  );
   const historyRaw = useSyncExternalStore(
     subscribe,
     getHistorySnapshot,
@@ -196,6 +211,8 @@ export default function Home() {
   );
   const [text, setText] = useState("");
   const [dueDate, setDueDate] = useState("");
+  // ✨を出している最中のタスクid。保存はしない（再読み込みで消える）
+  const [sparkleIds, setSparkleIds] = useState<number[]>([]);
   const today = useSyncExternalStore(
     subscribeNever,
     todayString,
@@ -237,9 +254,51 @@ export default function Home() {
   const deleteTask = (id: number) => {
     if (!window.confirm("このタスクを削除しますか？")) return;
     updateTasks((prev) => prev.filter((t) => t.id !== id));
+    clearSparkle(id);
+  };
+
+  // タスクごとのタイマー（移動用・✨を消す用）
+  const timers = useRef(new Map<number, number[]>());
+  useEffect(() => {
+    const map = timers.current;
+    return () => {
+      map.forEach((ids) => ids.forEach((t) => window.clearTimeout(t)));
+      map.clear();
+    };
+  }, []);
+
+  // ✨と「今の場所に残す」状態をやめ、待っているタイマーも止める
+  const clearSparkle = (id: number) => {
+    timers.current.get(id)?.forEach((t) => window.clearTimeout(t));
+    timers.current.delete(id);
+    setSparkleIds((prev) => prev.filter((x) => x !== id));
+    setHoldIds((prev) => prev.filter((x) => x !== id));
   };
 
   const toggleTask = (id: number) => {
+    // 未完了 → 完了にした瞬間だけ✨を出す。戻したときは出さず、出ていたら消す
+    const target = tasks.find((t) => t.id === id);
+    if (target && !target.done) {
+      clearSparkle(id);
+      const reduce = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      if (!reduce) {
+        setSparkleIds((prev) => [...prev, id]);
+        setHoldIds((prev) => [...prev, id]);
+        timers.current.set(id, [
+          // 約0.6秒後に一番下へ移動（完了の保存はすでに済んでいる）
+          window.setTimeout(
+            () => setHoldIds((prev) => prev.filter((x) => x !== id)),
+            HOLD_MS,
+          ),
+          // 約1.8秒後に✨を片付ける
+          window.setTimeout(() => clearSparkle(id), SPARKLE_MS),
+        ]);
+      }
+    } else {
+      clearSparkle(id);
+    }
     updateTasks((prev) =>
       prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
     );
@@ -313,13 +372,28 @@ export default function Home() {
                   }`}
                 >
                   <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1 pr-1">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center">
+                    <span className="relative flex h-11 w-11 shrink-0 items-center justify-center">
                       <input
                         type="checkbox"
                         checked={task.done}
                         onChange={() => toggleTask(task.id)}
                         className="h-6 w-6 cursor-pointer accent-blue-600"
                       />
+                      {task.done && sparkleIds.includes(task.id) && (
+                        <span
+                          // 移動後は作り直し、途中（0.6秒地点）から続けて見せる
+                          key={holdIds.includes(task.id) ? "a" : "b"}
+                          aria-hidden="true"
+                          style={
+                            holdIds.includes(task.id)
+                              ? undefined
+                              : { animationDelay: `-${HOLD_MS}ms` }
+                          }
+                          className="sparkle absolute -right-0.5 -top-0.5 z-10 text-[17px] leading-none"
+                        >
+                          ✨
+                        </span>
+                      )}
                     </span>
                     <span className="flex min-w-0 flex-col py-1">
                       <span
