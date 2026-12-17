@@ -306,7 +306,7 @@ export default function Home() {
           ToDoリスト
         </h1>
 
-        <form onSubmit={addTask} className="flex flex-wrap gap-2">
+        <form onSubmit={addTask} className="flex flex-wrap items-end gap-2">
           <input
             type="text"
             value={text}
@@ -315,13 +315,21 @@ export default function Home() {
             aria-label="新しいタスク"
             className="h-11 min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-3 text-base text-black dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
           />
-          <input
-            type="date"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-            aria-label="期限（任意）"
-            className="h-11 min-w-0 basis-full rounded-lg border border-zinc-300 bg-white px-3 text-base text-black dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50 sm:basis-auto"
-          />
+          <div className="flex min-w-0 basis-full flex-col gap-1 sm:basis-auto">
+            <label
+              htmlFor="due-date"
+              className="text-xs text-zinc-500 dark:text-zinc-400"
+            >
+              期限（任意）
+            </label>
+            <input
+              id="due-date"
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className="date-field h-11 w-full min-w-0 rounded-lg border border-zinc-300 bg-white px-3 text-base text-black dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+            />
+          </div>
           <button
             type="submit"
             className="h-11 min-w-20 shrink-0 rounded-lg bg-blue-600 px-4 text-base font-medium text-white hover:bg-blue-700"

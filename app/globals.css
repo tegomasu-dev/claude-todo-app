@@ -74,3 +74,17 @@ body {
     animation: sparkle-fade 1.8s ease-in-out forwards;
   }
 }
+
+/* iPhone Safari の日付欄: 空でも高さ・幅が他の入力欄とそろい、値は左寄せにする */
+.date-field {
+  display: block;
+  min-height: 2.75rem;
+  text-align: left;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.date-field::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.5em;
+}
