@@ -53,9 +53,24 @@ body {
     drop-shadow(0 0 1px rgb(217 119 6 / 0.6));
 }
 
-/* 「視差効果を減らす」がオンの人には出さない */
+/* 「視差効果を減らす」がオンでも✨は出す。拡大・移動はせず、透明度だけで約1.8秒 */
+@keyframes sparkle-fade {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sparkle {
-    display: none;
+    animation: sparkle-fade 1.8s ease-in-out forwards;
   }
 }

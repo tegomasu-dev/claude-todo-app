@@ -280,22 +280,17 @@ export default function Home() {
     const target = tasks.find((t) => t.id === id);
     if (target && !target.done) {
       clearSparkle(id);
-      const reduce = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
-      if (!reduce) {
-        setSparkleIds((prev) => [...prev, id]);
-        setHoldIds((prev) => [...prev, id]);
-        timers.current.set(id, [
-          // 約0.6秒後に一番下へ移動（完了の保存はすでに済んでいる）
-          window.setTimeout(
-            () => setHoldIds((prev) => prev.filter((x) => x !== id)),
-            HOLD_MS,
-          ),
-          // 約1.8秒後に✨を片付ける
-          window.setTimeout(() => clearSparkle(id), SPARKLE_MS),
-        ]);
-      }
+      setSparkleIds((prev) => [...prev, id]);
+      setHoldIds((prev) => [...prev, id]);
+      timers.current.set(id, [
+        // 約0.6秒後に一番下へ移動（完了の保存はすでに済んでいる）
+        window.setTimeout(
+          () => setHoldIds((prev) => prev.filter((x) => x !== id)),
+          HOLD_MS,
+        ),
+        // 約1.8秒後に✨を片付ける
+        window.setTimeout(() => clearSparkle(id), SPARKLE_MS),
+      ]);
     } else {
       clearSparkle(id);
     }
